@@ -1215,14 +1215,36 @@ export default function App() {
     try {
       const activeUser = user || (await signInAnonymously(auth)).user;
       if (!user) setUser(activeUser);
-      await addDoc(collection(db, "weddings", weddingId, "rsvps"), {
+
+      const write = addDoc(collection(db, "weddings", weddingId, "rsvps"), {
         name: form.name.trim(),
         attending: form.attending,
-        guests: form.attending === "yes" ? Number(form.guests) : 0,
+        guests:
+          form.attending === "yes"
+            ? Number.parseInt(String(form.guests), 10) || 0
+            : 0,
         phone: form.phone.trim(),
         message: form.message.trim(),
         createdAt: serverTimestamp(),
       });
+
+      // Firestore retries permission/network failures for a long time; fail fast for UX.
+      await Promise.race([
+        write,
+        new Promise((_, reject) => {
+          window.setTimeout(() => {
+            reject(
+              Object.assign(
+                new Error(
+                  "Firestore did not respond in time. Usually this means Cloud Firestore is not created, App Check enforcement is ON, or rules were never deployed.",
+                ),
+                { code: "deadline-exceeded" },
+              ),
+            );
+          }, 12000);
+        }),
+      ]);
+
       setForm({
         name: "",
         phone: "",
@@ -1233,8 +1255,15 @@ export default function App() {
       setSubmitted(true);
       window.setTimeout(() => setSubmitted(false), 4500);
     } catch (error) {
+      const code = error.code || "";
+      const raw = error.message || "Unknown error";
+      const denied =
+        code.includes("permission-denied") ||
+        /permission denied on the service/i.test(raw);
       setMessage(
-        `RSVP failed${error.code ? ` (${error.code})` : ""}: ${error.message}`,
+        denied
+          ? "RSVP blocked by Firebase (permission-denied). In Firebase Console: 1) Create Cloud Firestore if missing, 2) App Check > APIs > turn OFF Firestore enforcement, 3) deploy firestore.rules."
+          : `RSVP failed${code ? ` (${code})` : ""}: ${raw}`,
       );
     } finally {
       setSaving(false);

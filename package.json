@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "firebase:login": "firebase login",
+    "firebase:deploy-rules": "node scripts/deploy-firebase-rules.mjs"
   },
   "dependencies": {
     "firebase": "^13.4.0",

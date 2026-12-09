@@ -15,10 +15,22 @@ settings, a photo gallery, Firebase Storage uploads, and Firestore photo URLs.
 
    ```sh
    npm install -g firebase-tools
-   firebase login
-   firebase use --add
-   firebase deploy --only firestore:rules,storage
+   npm run firebase:login
+   firebase use ye-theingi-wedding
+   npm run firebase:deploy-rules
    ```
+
+## If RSVP save fails or hangs
+
+A `permission-denied` / `Permission denied on the service` error is a Firebase
+project setting problem, not a React bug. Fix it in this order:
+
+1. Open [Firestore](https://console.firebase.google.com/project/ye-theingi-wedding/firestore)
+   and create the default database if it is missing.
+2. Open [App Check](https://console.firebase.google.com/project/ye-theingi-wedding/appcheck)
+   → APIs → turn **off** enforcement for Cloud Firestore (and Storage if uploads fail).
+3. Deploy rules with `npm run firebase:deploy-rules`.
+4. Confirm Anonymous sign-in is still enabled under Authentication.
 
 ## Run locally
 

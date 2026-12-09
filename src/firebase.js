@@ -2,6 +2,7 @@ import { getApps, initializeApp } from 'firebase/app'
 import { getAuth } from 'firebase/auth'
 import { getFirestore, initializeFirestore } from 'firebase/firestore'
 import { getStorage } from 'firebase/storage'
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check'
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -18,6 +19,18 @@ const existingApp = getApps()[0]
 const app = isFirebaseConfigured
   ? existingApp || initializeApp(firebaseConfig)
   : null
+
+const appCheckSiteKey = import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY
+if (app && appCheckSiteKey) {
+  if (import.meta.env.DEV) {
+    // Register the printed debug token under Firebase Console > App Check > Manage debug tokens.
+    self.FIREBASE_APPCHECK_DEBUG_TOKEN = true
+  }
+  initializeAppCheck(app, {
+    provider: new ReCaptchaV3Provider(appCheckSiteKey),
+    isTokenAutoRefreshEnabled: true,
+  })
+}
 
 export const auth = app ? getAuth(app) : null
 export const db = app
