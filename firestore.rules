@@ -13,7 +13,9 @@ service cloud.firestore {
 
       match /rsvps/{rsvpId} {
         allow read: if true;
+        // Signed-in anonymous guests can create RSVPs with the invitation form fields.
         allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['name', 'attending', 'guests', 'phone', 'message', 'createdAt'])
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0
           && request.resource.data.name.size() <= 100
@@ -24,7 +26,8 @@ service cloud.firestore {
           && request.resource.data.phone is string
           && request.resource.data.phone.size() <= 30
           && request.resource.data.message is string
-          && request.resource.data.message.size() <= 500;
+          && request.resource.data.message.size() <= 500
+          && request.resource.data.createdAt == request.time;
         allow update, delete: if signedIn();
       }
 
