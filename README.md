@@ -7,8 +7,7 @@ settings, a photo gallery, Firebase Storage uploads, and Firestore photo URLs.
 
 1. Create a Firebase project at <https://console.firebase.google.com/>.
 2. Add a Web app to the project.
-3. In **Authentication > Sign-in method**, enable **Google** and choose a
-   project support email.
+3. In **Authentication > Sign-in method**, enable **Anonymous**.
 4. Create a **Cloud Firestore** database.
 5. Create a **Firebase Storage** bucket.
 6. Copy `.env.example` to `.env` and add the Web app configuration values.
@@ -58,10 +57,10 @@ downloaded file through the customizer, or use a direct
 
 ## Security note
 
-The included Firestore and Storage rules restrict invitation changes, photo
-management, and RSVP deletion to the verified Google account configured as the
-admin. Guests signed in with Google can only create RSVPs. The admin passcode is
-an additional UI check, not a replacement for Firebase rules.
+The app uses only Anonymous Authentication. The admin passcode protects the
+admin UI, but cannot provide server-side authorization because browser-side
+passcodes are visible in the built JavaScript. For production-grade admin
+security, use a trusted backend or Firebase custom claims.
 # React + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.

@@ -6,15 +6,11 @@ service firebase.storage {
       allow read: if true;
       allow create: if request.auth != null
         && request.auth.uid == userId
-        && request.auth.token.email == 'yeminhein.office@gmail.com'
-        && request.auth.token.email_verified == true
         && folder in ['gallery', 'hero']
         && request.resource.size < 10 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
       allow update, delete: if request.auth != null
         && request.auth.uid == userId
-        && request.auth.token.email == 'yeminhein.office@gmail.com'
-        && request.auth.token.email_verified == true
         && folder in ['gallery', 'hero'];
     }
   }

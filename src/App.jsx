@@ -26,12 +26,7 @@ import {
   UserX,
   X,
 } from "lucide-react";
-import {
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-} from "firebase/auth";
+import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import {
   addDoc,
   collection,
@@ -138,13 +133,6 @@ const DEFAULT_PHOTOS = [
 ].map(([url, caption], index) => ({ id: `default-${index}`, url, caption }));
 
 const ADMIN_PASSCODE = import.meta.env.VITE_ADMIN_PASSCODE || "2027";
-const ADMIN_EMAIL = (
-  import.meta.env.VITE_ADMIN_EMAIL || "yeminhein.office@gmail.com"
-)
-  .trim()
-  .toLowerCase();
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: "select_account" });
 
 function isAdminRoute() {
   return window.location.pathname.replace(/\/+$/, "") === "/admin";
@@ -210,12 +198,9 @@ function Modal({ children, onClose, wide = false }) {
 
 function AdminDashboard({
   isAdmin,
-  firebaseUser,
   wishes,
   photos,
   onAdminChange,
-  onGoogleSignIn,
-  onGoogleSignOut,
   onClose,
   onCustomize,
   onDeleteRsvp,
@@ -302,11 +287,7 @@ function AdminDashboard({
           className="mx-auto max-w-xs space-y-4 p-8 text-center"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!firebaseUser) {
-              setError("Sign in with Google before unlocking the dashboard.");
-            } else if (firebaseUser.email?.toLowerCase() !== ADMIN_EMAIL) {
-              setError(`Admin access is restricted to ${ADMIN_EMAIL}.`);
-            } else if (passcode === ADMIN_PASSCODE) {
+            if (passcode === ADMIN_PASSCODE) {
               onAdminChange(true);
               setPasscode("");
               setError("");
@@ -317,37 +298,6 @@ function AdminDashboard({
             <Lock className="h-6 w-6" />
           </div>
           <h3 className="font-semibold">Enter admin passcode</h3>
-          {!firebaseUser ? (
-            <button
-              type="button"
-              onClick={() =>
-                onGoogleSignIn().catch(() =>
-                  setError("Google sign-in failed. Check Firebase settings."),
-                )
-              }
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white py-3 text-sm font-semibold text-stone-800 hover:bg-stone-50"
-            >
-              <span className="grid h-5 w-5 place-items-center rounded-full bg-white font-bold text-blue-600 shadow">
-                G
-              </span>
-              Continue with Google
-            </button>
-          ) : (
-            <div className="rounded-xl bg-emerald-50 p-2.5 text-xs text-emerald-800">
-              <span>
-                Signed in as <strong>{firebaseUser.email}</strong>
-              </span>
-              {firebaseUser.email?.toLowerCase() !== ADMIN_EMAIL && (
-                <button
-                  type="button"
-                  onClick={onGoogleSignOut}
-                  className="mt-1 block w-full font-semibold underline"
-                >
-                  Sign out and use {ADMIN_EMAIL}
-                </button>
-              )}
-            </div>
-          )}
           {error && (
             <p className="rounded-xl bg-red-50 p-2 text-xs text-red-700">
               {error}
@@ -358,7 +308,6 @@ function AdminDashboard({
             inputMode="numeric"
             value={passcode}
             onChange={(event) => setPasscode(event.target.value)}
-            disabled={!firebaseUser}
             className="w-full rounded-xl border border-stone-300 px-4 py-3 text-center tracking-[.35em] outline-none focus:ring-2 focus:ring-stone-800"
             autoFocus
           />
@@ -965,7 +914,19 @@ export default function App() {
 
   useEffect(() => {
     if (!isFirebaseConfigured) return;
-    return onAuthStateChanged(auth, setUser);
+    return onAuthStateChanged(auth, (currentUser) => {
+      if (currentUser) {
+        setUser(currentUser);
+        return;
+      }
+      signInAnonymously(auth).catch((error) => {
+        console.error("Anonymous sign-in failed:", error);
+        setMessage(
+          `Firebase connection failed${error.code ? ` (${error.code})` : ""}. Enable Anonymous Authentication in Firebase Console.`,
+        );
+        setLoading(false);
+      });
+    });
   }, []);
 
   useEffect(() => {
@@ -1061,39 +1022,13 @@ export default function App() {
     }
   };
 
-  const googleSignIn = async () => {
-    if (!isFirebaseConfigured) {
-      setMessage("Add your Firebase values to .env before signing in.");
-      throw new Error("Firebase is not configured.");
-    }
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      setMessage(`Signed in as ${result.user.email}.`);
-      return result.user;
-    } catch (error) {
-      console.error("Google sign-in failed:", error);
-      setMessage(
-        `Google sign-in failed${error.code ? ` (${error.code})` : ""}. Enable the Google provider in Firebase Authentication.`,
-      );
-      throw error;
-    }
-  };
-
-  const googleSignOut = async () => {
-    if (!auth) return;
-    await signOut(auth);
-    setIsAdmin(false);
-    setShowCustomizer(false);
-    setMessage("Signed out.");
-  };
-
   const requireFirebase = () => {
     if (!isFirebaseConfigured) {
       setMessage("Add your Firebase values to .env before saving data.");
       return false;
     }
     if (!user) {
-      setMessage("Sign in with Google before saving data.");
+      setMessage("Firebase is still connecting. Please try again.");
       return false;
     }
     return true;
@@ -1105,11 +1040,7 @@ export default function App() {
   };
 
   const requireAdmin = () => {
-    if (
-      !isAdmin ||
-      !user?.email ||
-      user.email.toLowerCase() !== ADMIN_EMAIL
-    ) {
+    if (!isAdmin) {
       setMessage("Admin access is required for this action.");
       setShowCustomizer(false);
       return false;
@@ -1692,31 +1623,6 @@ export default function App() {
                 ကျေးဇူးအထူးတင်ရှိပါသည်။ RSVP စာရင်းကို လက်ခံရရှိပါပြီ။
               </p>
             )}
-            {!user ? (
-              <button
-                type="button"
-                onClick={() => googleSignIn().catch(() => {})}
-                className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white py-3 text-sm font-semibold text-stone-800 shadow-sm hover:bg-stone-50"
-              >
-                <span className="grid h-5 w-5 place-items-center rounded-full bg-white font-bold text-blue-600 shadow">
-                  G
-                </span>
-                Continue with Google to RSVP
-              </button>
-            ) : (
-              <div className="mb-4 flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-[11px] text-emerald-800">
-                <span>
-                  Signed in as <strong>{user.email}</strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={googleSignOut}
-                  className="font-semibold underline"
-                >
-                  Sign out
-                </button>
-              </div>
-            )}
             <form onSubmit={submitRsvp} className="space-y-4">
               <label className="block">
                 <span className="mb-1.5 block text-xs font-semibold">
@@ -1957,12 +1863,9 @@ export default function App() {
       {showAdmin && (
         <AdminDashboard
           isAdmin={isAdmin}
-          firebaseUser={user}
           wishes={wishes}
           photos={photos}
           onAdminChange={changeAdminAccess}
-          onGoogleSignIn={googleSignIn}
-          onGoogleSignOut={googleSignOut}
           onClose={closeAdmin}
           onCustomize={() => {
             setShowAdmin(false);
