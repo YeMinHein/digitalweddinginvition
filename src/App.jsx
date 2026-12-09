@@ -176,6 +176,45 @@ function validateImageUrl(value) {
   }
 }
 
+async function optimizeImage(file) {
+  if (
+    file.size <= 1_500_000 ||
+    file.type === "image/gif" ||
+    typeof createImageBitmap !== "function"
+  ) {
+    return file;
+  }
+
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxDimension = 1920;
+    const scale = Math.min(
+      1,
+      maxDimension / Math.max(bitmap.width, bitmap.height),
+    );
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+
+    const blob = await new Promise((resolve) =>
+      canvas.toBlob(resolve, "image/webp", 0.82),
+    );
+    if (!blob || blob.size >= file.size) return file;
+
+    const baseName = file.name.replace(/\.[^.]+$/, "");
+    return new File([blob], `${baseName}.webp`, {
+      type: "image/webp",
+      lastModified: Date.now(),
+    });
+  } catch (error) {
+    console.warn("Image optimization skipped:", error);
+    return file;
+  }
+}
+
 function Modal({ children, onClose, wide = false }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm">
@@ -1077,10 +1116,14 @@ export default function App() {
     let downloadUrl = url;
     let storagePath = "";
     if (file) {
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
+      const uploadFile = await optimizeImage(file);
+      const safeName = uploadFile.name.replace(/[^a-zA-Z0-9._-]/g, "-");
       storagePath = `weddings/${weddingId}/gallery/${user.uid}/${Date.now()}-${safeName}`;
       const fileRef = ref(storage, storagePath);
-      await uploadBytes(fileRef, file, { contentType: file.type });
+      await uploadBytes(fileRef, uploadFile, {
+        contentType: uploadFile.type,
+        cacheControl: "public,max-age=31536000,immutable",
+      });
       downloadUrl = await getDownloadURL(fileRef);
     }
     return {
@@ -1093,10 +1136,14 @@ export default function App() {
 
   const uploadHeroPhoto = async (file) => {
     if (!requireAdmin()) throw new Error("Admin access is required.");
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
+    const uploadFile = await optimizeImage(file);
+    const safeName = uploadFile.name.replace(/[^a-zA-Z0-9._-]/g, "-");
     const storagePath = `weddings/${weddingId}/hero/${user.uid}/${Date.now()}-${safeName}`;
     const fileRef = ref(storage, storagePath);
-    await uploadBytes(fileRef, file, { contentType: file.type });
+    await uploadBytes(fileRef, uploadFile, {
+      contentType: uploadFile.type,
+      cacheControl: "public,max-age=31536000,immutable",
+    });
     return getDownloadURL(fileRef);
   };
 
@@ -1133,7 +1180,7 @@ export default function App() {
       (photo) =>
         photo.storagePath && !retainedStoragePaths.has(photo.storagePath),
     );
-    await Promise.allSettled(
+    void Promise.allSettled(
       removedUploads.map((photo) =>
         deleteObject(ref(storage, photo.storagePath)),
       ),
@@ -1158,20 +1205,23 @@ export default function App() {
 
   const submitRsvp = async (event) => {
     event.preventDefault();
-    if (!form.name.trim() || !requireFirebase() || saving) return;
+    if (!form.name.trim() || saving) return;
+    if (!isFirebaseConfigured) {
+      setMessage("Add your Firebase values to .env before saving data.");
+      return;
+    }
     setSaving(true);
     setMessage("");
     try {
+      const activeUser = user || (await signInAnonymously(auth)).user;
+      if (!user) setUser(activeUser);
       await addDoc(collection(db, "weddings", weddingId, "rsvps"), {
         name: form.name.trim(),
         attending: form.attending,
         guests: form.attending === "yes" ? Number(form.guests) : 0,
         phone: form.phone.trim(),
-        message:
-          form.message.trim() ||
-          "မင်္ဂလာဦးဆုမွန်ကောင်း တောင်းအပ်ပါသည်။ Congratulations!",
+        message: form.message.trim(),
         createdAt: serverTimestamp(),
-        createdBy: user.uid,
       });
       setForm({
         name: "",
@@ -1183,7 +1233,9 @@ export default function App() {
       setSubmitted(true);
       window.setTimeout(() => setSubmitted(false), 4500);
     } catch (error) {
-      setMessage(`RSVP failed: ${error.message}`);
+      setMessage(
+        `RSVP failed${error.code ? ` (${error.code})` : ""}: ${error.message}`,
+      );
     } finally {
       setSaving(false);
     }
@@ -1551,9 +1603,7 @@ export default function App() {
                 <MapPin className="h-4 w-4" /> လိပ်စာကူးယူရန်
               </button>
             </div>
-            <p className="theme-muted-text mt-4 text-xs">
-              <strong>Dress code:</strong> {details.dressCode}
-            </p>
+          
           </div>
         </section>
 
@@ -1716,7 +1766,7 @@ export default function App() {
                 />
               </label>
               <button
-                disabled={saving || !user}
+                disabled={saving}
                 className="theme-btn-primary flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-sm font-bold shadow-md disabled:opacity-60"
               >
                 {saving ? (

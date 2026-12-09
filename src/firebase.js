@@ -1,6 +1,6 @@
 import { getApps, initializeApp } from 'firebase/app'
 import { getAuth } from 'firebase/auth'
-import { getFirestore } from 'firebase/firestore'
+import { getFirestore, initializeFirestore } from 'firebase/firestore'
 import { getStorage } from 'firebase/storage'
 
 const firebaseConfig = {
@@ -14,11 +14,19 @@ const firebaseConfig = {
 
 export const isFirebaseConfigured = Object.values(firebaseConfig).every(Boolean)
 
+const existingApp = getApps()[0]
 const app = isFirebaseConfigured
-  ? getApps()[0] || initializeApp(firebaseConfig)
+  ? existingApp || initializeApp(firebaseConfig)
   : null
 
 export const auth = app ? getAuth(app) : null
-export const db = app ? getFirestore(app) : null
+export const db = app
+  ? existingApp
+    ? getFirestore(app)
+    : initializeFirestore(app, {
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
+      })
+  : null
 export const storage = app ? getStorage(app) : null
 export const weddingId = import.meta.env.VITE_WEDDING_ID || 'default-wedding'
