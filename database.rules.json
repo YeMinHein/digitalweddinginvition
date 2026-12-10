@@ -1,0 +1,35 @@
+{
+  "rules": {
+    "weddings": {
+      "$weddingId": {
+        ".read": true,
+        "details": {
+          ".write": "auth != null"
+        },
+        "themeKey": {
+          ".write": "auth != null"
+        },
+        "updatedAt": {
+          ".write": "auth != null"
+        },
+        "updatedBy": {
+          ".write": "auth != null"
+        },
+        "rsvps": {
+          ".read": true,
+          "$rsvpId": {
+            ".write": "auth != null",
+            ".validate": "newData.hasChildren(['name', 'attending', 'guests', 'phone', 'message', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length > 0 && newData.child('name').val().length <= 100 && (newData.child('attending').val() === 'yes' || newData.child('attending').val() === 'no') && newData.child('guests').isNumber() && newData.child('guests').val() >= 0 && newData.child('guests').val() <= 5 && newData.child('phone').isString() && newData.child('phone').val().length <= 30 && newData.child('message').isString() && newData.child('message').val().length <= 500"
+          }
+        },
+        "photos": {
+          ".read": true,
+          ".write": "auth != null",
+          "$photoId": {
+            ".validate": "newData.hasChildren(['url', 'caption', 'order']) && newData.child('url').isString() && newData.child('caption').isString() && newData.child('order').isNumber()"
+          }
+        }
+      }
+    }
+  }
+}

@@ -20,7 +20,6 @@ import {
   Settings,
   Sparkles,
   Trash2,
-  Upload,
   UserCheck,
   Users,
   UserX,
@@ -28,22 +27,15 @@ import {
 } from "lucide-react";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  onSnapshot,
-  serverTimestamp,
-  setDoc,
-  writeBatch,
-} from "firebase/firestore";
-import {
-  deleteObject,
-  getDownloadURL,
+  onValue,
+  push,
   ref,
-  uploadBytes,
-} from "firebase/storage";
-import { auth, db, isFirebaseConfigured, storage, weddingId } from "./firebase";
+  remove,
+  serverTimestamp,
+  set,
+  update,
+} from "firebase/database";
+import { auth, db, isFirebaseConfigured, weddingId } from "./firebase";
 
 const THEMES = {
   gold: {
@@ -139,7 +131,8 @@ function isAdminRoute() {
 }
 
 function timestampMs(value) {
-  if (!value) return 0;
+  if (value == null || value === "") return 0;
+  if (typeof value === "number") return value;
   if (typeof value.toMillis === "function") return value.toMillis();
   const parsed = new Date(value).getTime();
   return Number.isNaN(parsed) ? 0 : parsed;
@@ -168,50 +161,11 @@ function validateImageUrl(value) {
       url.hostname === "photos.app.goo.gl" ||
       url.hostname === "photos.google.com"
     ) {
-      return "Google Photos sharing pages cannot be embedded. Upload the photo file, or use an lh3.googleusercontent.com direct image URL.";
+      return "Google Photos sharing pages cannot be embedded. Use an lh3.googleusercontent.com direct image URL.";
     }
     return "";
   } catch {
     return "Enter a valid image URL.";
-  }
-}
-
-async function optimizeImage(file) {
-  if (
-    file.size <= 1_500_000 ||
-    file.type === "image/gif" ||
-    typeof createImageBitmap !== "function"
-  ) {
-    return file;
-  }
-
-  try {
-    const bitmap = await createImageBitmap(file);
-    const maxDimension = 1920;
-    const scale = Math.min(
-      1,
-      maxDimension / Math.max(bitmap.width, bitmap.height),
-    );
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext("2d");
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
-
-    const blob = await new Promise((resolve) =>
-      canvas.toBlob(resolve, "image/webp", 0.82),
-    );
-    if (!blob || blob.size >= file.size) return file;
-
-    const baseName = file.name.replace(/\.[^.]+$/, "");
-    return new File([blob], `${baseName}.webp`, {
-      type: "image/webp",
-      lastModified: Date.now(),
-    });
-  } catch (error) {
-    console.warn("Image optimization skipped:", error);
-    return file;
   }
 }
 
@@ -491,7 +445,7 @@ function AdminDashboard({
           </div>
           <div>
             <h3 className="mb-3 text-sm font-semibold text-stone-800">
-              Uploaded gallery photos
+              Gallery photos
             </h3>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
               {photos
@@ -531,8 +485,6 @@ function Customizer({
   onTheme,
   onDetails,
   onSave,
-  onAddPhoto,
-  onUploadHero,
   onSavePhotos,
   onClose,
   saving,
@@ -555,55 +507,10 @@ function Customizer({
         id: `draft-${Date.now()}`,
         url: imageUrl.trim(),
         caption: caption.trim() || "Wedding memory",
-        storagePath: "",
       },
     ]);
     setImageUrl("");
     setCaption("");
-  };
-
-  const uploadFile = async (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/"))
-      return setPhotoError("Choose an image file.");
-    if (file.size > 10 * 1024 * 1024)
-      return setPhotoError("Image must be 10 MB or smaller.");
-    setUploading(true);
-    setPhotoError("");
-    try {
-      const uploadedPhoto = await onAddPhoto({
-        file,
-        caption: caption.trim(),
-      });
-      setGalleryDraft((current) => [...current, uploadedPhoto]);
-      setCaption("");
-      event.target.value = "";
-    } catch (error) {
-      setPhotoError(error.message);
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const uploadHeroFile = async (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/"))
-      return setPhotoError("Choose an image file.");
-    if (file.size > 10 * 1024 * 1024)
-      return setPhotoError("Image must be 10 MB or smaller.");
-    setUploading(true);
-    setPhotoError("");
-    try {
-      const url = await onUploadHero(file);
-      onDetails({ ...details, heroImage: url });
-      event.target.value = "";
-    } catch (error) {
-      setPhotoError(error.message);
-    } finally {
-      setUploading(false);
-    }
   };
 
   const saveGallery = async () => {
@@ -735,21 +642,6 @@ function Customizer({
               className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm"
             />
           </label>
-          <label className="sm:col-span-2 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-stone-300 px-4 py-3 text-xs font-semibold text-stone-600 hover:bg-stone-50">
-            {uploading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Camera className="h-4 w-4" />
-            )}
-            Upload hero image from device
-            <input
-              type="file"
-              accept="image/*"
-              onChange={uploadHeroFile}
-              disabled={uploading}
-              className="hidden"
-            />
-          </label>
         </div>
         <button
           type="button"
@@ -769,7 +661,7 @@ function Customizer({
             <ImagePlus className="h-4 w-4" /> Add gallery photo
           </h3>
           <p className="mt-1 text-xs text-stone-500">
-            Add a file or direct HTTPS URL, then use “Save all gallery URLs”.
+            Paste a direct HTTPS image URL, then use “Save all gallery URLs”.
           </p>
           <input
             value={caption}
@@ -793,26 +685,11 @@ function Customizer({
               Add URL
             </button>
           </div>
-          <label className="mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-stone-300 px-4 py-3 text-xs font-semibold text-stone-600 hover:bg-stone-50">
-            {uploading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Upload className="h-4 w-4" />
-            )}
-            Choose local photo to upload
-            <input
-              type="file"
-              accept="image/*"
-              onChange={uploadFile}
-              disabled={uploading}
-              className="hidden"
-            />
-          </label>
           <div className="mt-5 border-t border-stone-200 pt-4">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-stone-900">
-                  Gallery URLs in Firestore
+                  Gallery URLs in Realtime Database
                 </h3>
                 <p className="mt-0.5 text-[11px] text-stone-500">
                   Edit starter photos, captions, order, or remove a photo.
@@ -827,7 +704,6 @@ function Customizer({
                       id: `draft-${Date.now()}`,
                       url: "",
                       caption: "",
-                      storagePath: "",
                     },
                   ])
                 }
@@ -969,55 +845,54 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!isFirebaseConfigured) return;
-    const cleanups = [
-      onSnapshot(
-        doc(db, "weddings", weddingId),
-        (snapshot) => {
-          if (snapshot.exists()) {
-            const data = snapshot.data();
-            setDetails({ ...DEFAULT_DETAILS, ...(data.details || {}) });
-            setThemeKey(data.themeKey || "gold");
-          }
-        },
-        (error) => setMessage(error.message),
-      ),
-      onSnapshot(
-        collection(db, "weddings", weddingId, "rsvps"),
-        (snapshot) => {
-          const next = snapshot.docs.map((item) => ({
-            id: item.id,
-            ...item.data(),
-          }));
-          next.sort(
-            (a, b) => timestampMs(b.createdAt) - timestampMs(a.createdAt),
-          );
-          setWishes(next);
+    if (!isFirebaseConfigured || !db) return;
+
+    const weddingRef = ref(db, `weddings/${weddingId}`);
+    const unsubscribe = onValue(
+      weddingRef,
+      (snapshot) => {
+        const data = snapshot.val();
+        if (!data) {
+          setPhotos(DEFAULT_PHOTOS);
           setLoading(false);
-        },
-        (error) => {
-          setMessage(`Cannot load RSVPs: ${error.message}`);
-          setLoading(false);
-        },
-      ),
-      onSnapshot(
-        collection(db, "weddings", weddingId, "photos"),
-        (snapshot) => {
-          const uploaded = snapshot.docs.map((item) => ({
-            id: item.id,
-            ...item.data(),
-          }));
-          uploaded.sort(
-            (a, b) =>
-              (a.order ?? timestampMs(a.createdAt)) -
-              (b.order ?? timestampMs(b.createdAt)),
-          );
-          setPhotos(uploaded.length ? uploaded : DEFAULT_PHOTOS);
-        },
-        (error) => setMessage(`Cannot load photos: ${error.message}`),
-      ),
-    ];
-    return () => cleanups.forEach((cleanup) => cleanup());
+          return;
+        }
+
+        if (data.details) {
+          setDetails({ ...DEFAULT_DETAILS, ...data.details });
+        }
+        if (data.themeKey) setThemeKey(data.themeKey);
+
+        const nextRsvps = Object.entries(data.rsvps || {}).map(([id, item]) => ({
+          id,
+          ...item,
+        }));
+        nextRsvps.sort(
+          (a, b) => timestampMs(b.createdAt) - timestampMs(a.createdAt),
+        );
+        setWishes(nextRsvps);
+
+        const nextPhotos = Object.entries(data.photos || {}).map(
+          ([id, item]) => ({
+            id,
+            ...item,
+          }),
+        );
+        nextPhotos.sort(
+          (a, b) =>
+            (a.order ?? timestampMs(a.createdAt)) -
+            (b.order ?? timestampMs(b.createdAt)),
+        );
+        setPhotos(nextPhotos.length ? nextPhotos : DEFAULT_PHOTOS);
+        setLoading(false);
+      },
+      (error) => {
+        setMessage(`Realtime Database error: ${error.message}`);
+        setLoading(false);
+      },
+    );
+
+    return () => unsubscribe();
   }, []);
 
   useEffect(() => {
@@ -1092,16 +967,12 @@ export default function App() {
     setSaving(true);
     setMessage("");
     try {
-      await setDoc(
-        doc(db, "weddings", weddingId),
-        {
-          details,
-          themeKey,
-          updatedAt: serverTimestamp(),
-          updatedBy: user.uid,
-        },
-        { merge: true },
-      );
+      await update(ref(db, `weddings/${weddingId}`), {
+        details,
+        themeKey,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
+      });
       setMessage("Invitation settings saved.");
       setShowCustomizer(false);
     } catch (error) {
@@ -1111,96 +982,30 @@ export default function App() {
     }
   };
 
-  const addPhoto = async ({ file, url, caption }) => {
-    if (!requireAdmin()) throw new Error("Admin access is required.");
-    let downloadUrl = url;
-    let storagePath = "";
-    if (file) {
-      const uploadFile = await optimizeImage(file);
-      const safeName = uploadFile.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-      storagePath = `weddings/${weddingId}/gallery/${user.uid}/${Date.now()}-${safeName}`;
-      const fileRef = ref(storage, storagePath);
-      await uploadBytes(fileRef, uploadFile, {
-        contentType: uploadFile.type,
-        cacheControl: "public,max-age=31536000,immutable",
-      });
-      downloadUrl = await getDownloadURL(fileRef);
-    }
-    return {
-      id: `draft-${Date.now()}`,
-      url: downloadUrl,
-      caption: caption || "Wedding memory",
-      storagePath,
-    };
-  };
-
-  const uploadHeroPhoto = async (file) => {
-    if (!requireAdmin()) throw new Error("Admin access is required.");
-    const uploadFile = await optimizeImage(file);
-    const safeName = uploadFile.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-    const storagePath = `weddings/${weddingId}/hero/${user.uid}/${Date.now()}-${safeName}`;
-    const fileRef = ref(storage, storagePath);
-    await uploadBytes(fileRef, uploadFile, {
-      contentType: uploadFile.type,
-      cacheControl: "public,max-age=31536000,immutable",
-    });
-    return getDownloadURL(fileRef);
-  };
-
   const saveGalleryPhotos = async (nextPhotos) => {
     if (!requireAdmin()) throw new Error("Admin access is required.");
 
-    const galleryRef = collection(db, "weddings", weddingId, "photos");
-    const batch = writeBatch(db);
-    const savedPhotos = photos.filter(
-      (photo) => !photo.id.startsWith("default-"),
-    );
-
-    savedPhotos.forEach((photo) => {
-      batch.delete(doc(galleryRef, photo.id));
-    });
-
+    const payload = {};
     nextPhotos.forEach((photo, index) => {
-      batch.set(doc(galleryRef), {
+      const id = photo.id?.startsWith("default-") || photo.id?.startsWith("draft-")
+        ? push(ref(db, `weddings/${weddingId}/photos`)).key
+        : photo.id;
+      payload[id] = {
         url: photo.url,
         caption: photo.caption || "Wedding memory",
-        storagePath: photo.storagePath || "",
         order: index,
-        createdAt: serverTimestamp(),
+        createdAt: timestampMs(photo.createdAt) || Date.now(),
         createdBy: user.uid,
-      });
+      };
     });
 
-    await batch.commit();
-
-    const retainedStoragePaths = new Set(
-      nextPhotos.map((photo) => photo.storagePath).filter(Boolean),
-    );
-    const removedUploads = savedPhotos.filter(
-      (photo) =>
-        photo.storagePath && !retainedStoragePaths.has(photo.storagePath),
-    );
-    void Promise.allSettled(
-      removedUploads.map((photo) =>
-        deleteObject(ref(storage, photo.storagePath)),
-      ),
-    );
-    setMessage("Gallery photo URLs saved to Firestore.");
+    await set(ref(db, `weddings/${weddingId}/photos`), payload);
+    setMessage("Gallery photo URLs saved to Realtime Database.");
   };
 
   const deletePhoto = async (photo) => {
     if (!requireAdmin() || photo.id.startsWith("default-")) return;
-    await deleteDoc(doc(db, "weddings", weddingId, "photos", photo.id));
-    if (photo.storagePath) {
-      try {
-        await deleteObject(ref(storage, photo.storagePath));
-      } catch (error) {
-        console.warn(
-          "Photo metadata deleted, but Storage cleanup failed:",
-          error,
-        );
-      }
-    }
+    await remove(ref(db, `weddings/${weddingId}/photos/${photo.id}`));
   };
 
   const submitRsvp = async (event) => {
@@ -1216,7 +1021,7 @@ export default function App() {
       const activeUser = user || (await signInAnonymously(auth)).user;
       if (!user) setUser(activeUser);
 
-      const write = addDoc(collection(db, "weddings", weddingId, "rsvps"), {
+      await push(ref(db, `weddings/${weddingId}/rsvps`), {
         name: form.name.trim(),
         attending: form.attending,
         guests:
@@ -1227,23 +1032,6 @@ export default function App() {
         message: form.message.trim(),
         createdAt: serverTimestamp(),
       });
-
-      // Firestore retries permission/network failures for a long time; fail fast for UX.
-      await Promise.race([
-        write,
-        new Promise((_, reject) => {
-          window.setTimeout(() => {
-            reject(
-              Object.assign(
-                new Error(
-                  "Firestore did not respond in time. Usually this means Cloud Firestore is not created, App Check enforcement is ON, or rules were never deployed.",
-                ),
-                { code: "deadline-exceeded" },
-              ),
-            );
-          }, 12000);
-        }),
-      ]);
 
       setForm({
         name: "",
@@ -1257,12 +1045,9 @@ export default function App() {
     } catch (error) {
       const code = error.code || "";
       const raw = error.message || "Unknown error";
-      const denied =
-        code.includes("permission-denied") ||
-        /permission denied on the service/i.test(raw);
       setMessage(
-        denied
-          ? "RSVP blocked by Firebase (permission-denied). In Firebase Console: 1) Create Cloud Firestore if missing, 2) App Check > APIs > turn OFF Firestore enforcement, 3) deploy firestore.rules."
+        code.includes("permission-denied")
+          ? "RSVP blocked by Realtime Database rules. Publish database.rules.json (auth required for writes) and enable Anonymous Authentication."
           : `RSVP failed${code ? ` (${code})` : ""}: ${raw}`,
       );
     } finally {
@@ -1273,7 +1058,7 @@ export default function App() {
   const deleteRsvp = async (id) => {
     if (!requireAdmin()) return;
     try {
-      await deleteDoc(doc(db, "weddings", weddingId, "rsvps", id));
+      await remove(ref(db, `weddings/${weddingId}/rsvps/${id}`));
     } catch (error) {
       setMessage(`Delete failed: ${error.message}`);
     }
@@ -1488,12 +1273,17 @@ export default function App() {
           <h1 className="theme-primary-dark-text mt-2.5 text-3xl font-bold">
             မင်္ဂလာဖိတ်စာ
           </h1>
-          <p className="theme-muted-text myanmar-leading mt-4 px-2 text-xs sm:text-sm">
+           {/* <p className="theme-muted-text myanmar-leading mt-4 px-2 text-xs sm:text-sm">
             {details.parentsNote}
-            <br />
-            ချစ်ခင်ရသော မိတ်ဆွေများအား ကြွရောက်ချီးမြှင့်ပေးပါရန်
-            ဖိတ်ကြားအပ်ပါသည်။
-          </p>
+          </p>  */}
+          <div className="theme-muted-text myanmar-leading mt-4 px-2 text-xs sm:text-sm">
+    {(details.parentsNote || "").split(/<br\s*\/?>/gi).map((line, index) => (
+        <p key={index}>{line}</p>
+    ))}
+</div>
+
+        
+          
           <div className="mb-6 mt-5">
             <h2 className="text-2xl font-bold leading-snug">
               {details.groomMm}{" "}
@@ -1932,8 +1722,6 @@ export default function App() {
           onTheme={setThemeKey}
           onDetails={setDetails}
           onSave={saveSettings}
-          onAddPhoto={addPhoto}
-          onUploadHero={uploadHeroPhoto}
           onSavePhotos={saveGalleryPhotos}
           onClose={() => setShowCustomizer(false)}
           saving={saving}
