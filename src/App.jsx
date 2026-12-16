@@ -92,9 +92,9 @@ const DEFAULT_DETAILS = {
   venueName: "Lotte Hotel Yangon (Crystal Ballroom)",
   venueAddress: "No. 82, Sin Phyu Shin Avenue, Pyay Road, Yangon",
   mapUrl: "https://maps.google.com/?q=Lotte+Hotel+Yangon",
-  dressCode: "Pastel Gold, Ivory, or Traditional Myanmar Attire",
-  heroImage:
-    "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1200&q=85",
+  dressCode: "",
+  heroImage:"https://drive.google.com/file/d/14hYrr3CmLsg-6gypBJM0D5Vbrv-ebrv5/view?usp=sharing",
+    // "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1200&q=85",
 };
 
 const DEFAULT_PHOTOS = [
@@ -153,6 +153,30 @@ function csvCell(value) {
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
+function extractGoogleDriveId(value) {
+  try {
+    const url = new URL(value);
+    if (!/(^|\.)drive\.google\.com$/i.test(url.hostname)) return "";
+    const fileMatch = url.pathname.match(/\/file\/d\/([^/]+)/);
+    if (fileMatch?.[1]) return fileMatch[1];
+    const id = url.searchParams.get("id");
+    return id || "";
+  } catch {
+    return "";
+  }
+}
+
+function toDirectImageUrl(value) {
+  if (!value) return "";
+  const trimmed = String(value).trim();
+  const driveId = extractGoogleDriveId(trimmed);
+  if (driveId) {
+    // Public "Anyone with the link" Drive files display via thumbnail endpoint.
+    return `https://drive.google.com/thumbnail?id=${driveId}&sz=w2000`;
+  }
+  return trimmed;
+}
+
 function validateImageUrl(value) {
   try {
     const url = new URL(value);
@@ -161,7 +185,13 @@ function validateImageUrl(value) {
       url.hostname === "photos.app.goo.gl" ||
       url.hostname === "photos.google.com"
     ) {
-      return "Google Photos sharing pages cannot be embedded. Use an lh3.googleusercontent.com direct image URL.";
+      return "Google Photos album links cannot be embedded. Paste a Google Drive file share link instead.";
+    }
+    if (/(^|\.)drive\.google\.com$/i.test(url.hostname)) {
+      if (!extractGoogleDriveId(value)) {
+        return "Use a Google Drive file link like https://drive.google.com/file/d/FILE_ID/view";
+      }
+      return "";
     }
     return "";
   } catch {
@@ -456,8 +486,9 @@ function AdminDashboard({
                     className="group relative aspect-square overflow-hidden rounded-xl bg-stone-100"
                   >
                     <img
-                      src={photo.url}
+                      src={toDirectImageUrl(photo.url)}
                       alt={photo.caption || "Gallery"}
+                      referrerPolicy="no-referrer"
                       className="h-full w-full object-cover"
                     />
                     <button
@@ -505,7 +536,7 @@ function Customizer({
       ...current,
       {
         id: `draft-${Date.now()}`,
-        url: imageUrl.trim(),
+        url: toDirectImageUrl(imageUrl.trim()),
         caption: caption.trim() || "Wedding memory",
       },
     ]);
@@ -517,7 +548,7 @@ function Customizer({
     const cleanPhotos = galleryDraft
       .map((photo) => ({
         ...photo,
-        url: photo.url.trim(),
+        url: toDirectImageUrl(photo.url.trim()),
         caption: photo.caption.trim() || "Wedding memory",
       }))
       .filter((photo) => photo.url);
@@ -661,7 +692,7 @@ function Customizer({
             <ImagePlus className="h-4 w-4" /> Add gallery photo
           </h3>
           <p className="mt-1 text-xs text-stone-500">
-            Paste a direct HTTPS image URL, then use “Save all gallery URLs”.
+            Paste a Google Drive share link (Anyone with the link) or any HTTPS image URL.
           </p>
           <input
             value={caption}
@@ -673,7 +704,7 @@ function Customizer({
             <input
               value={imageUrl}
               onChange={(event) => setImageUrl(event.target.value)}
-              placeholder="https://lh3.googleusercontent.com/..."
+              placeholder="https://drive.google.com/file/d/FILE_ID/view"
               className="min-w-0 flex-1 rounded-xl border border-stone-200 px-3 py-2 text-sm"
             />
             <button
@@ -721,8 +752,9 @@ function Customizer({
                   <div className="flex gap-2">
                     {photo.url && (
                       <img
-                        src={photo.url}
+                        src={toDirectImageUrl(photo.url)}
                         alt=""
+                        referrerPolicy="no-referrer"
                         className="h-14 w-14 shrink-0 rounded-lg object-cover"
                       />
                     )}
@@ -968,7 +1000,10 @@ export default function App() {
     setMessage("");
     try {
       await update(ref(db, `weddings/${weddingId}`), {
-        details,
+        details: {
+          ...details,
+          heroImage: toDirectImageUrl(details.heroImage),
+        },
         themeKey,
         updatedAt: serverTimestamp(),
         updatedBy: user.uid,
@@ -1297,8 +1332,9 @@ export default function App() {
           <div className="theme-card relative mx-auto max-w-[360px] rounded-[28px] p-2.5 shadow-lg">
             <div className="theme-soft-bg theme-border relative aspect-[4/5] overflow-hidden rounded-[22px] border">
               <img
-                src={details.heroImage}
+                src={toDirectImageUrl(details.heroImage)}
                 alt="Wedding couple"
+                referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
               />
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/55 to-transparent px-5 pb-5 pt-16 text-white">
@@ -1445,9 +1481,10 @@ export default function App() {
                 className="theme-card group relative aspect-[3/4] overflow-hidden rounded-2xl shadow-sm"
               >
                 <img
-                  src={photo.url}
+                  src={toDirectImageUrl(photo.url)}
                   alt={photo.caption}
                   loading="lazy"
+                  referrerPolicy="no-referrer"
                   className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                 />
                 <span className="absolute inset-0 grid place-items-center bg-black/15 opacity-0 transition group-hover:opacity-100">
@@ -1694,8 +1731,9 @@ export default function App() {
             className="text-center"
           >
             <img
-              src={photos[lightbox].url}
+              src={toDirectImageUrl(photos[lightbox].url)}
               alt={photos[lightbox].caption}
+              referrerPolicy="no-referrer"
               className="max-h-[78vh] rounded-2xl object-contain shadow-2xl"
             />
             <p className="mt-3 text-sm text-white/90">
