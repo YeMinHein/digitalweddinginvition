@@ -25,17 +25,15 @@ import {
   UserX,
   X,
 } from "lucide-react";
-import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import {
-  onValue,
-  push,
-  ref,
-  remove,
-  serverTimestamp,
-  set,
-  update,
-} from "firebase/database";
-import { auth, db, isFirebaseConfigured, weddingId } from "./firebase";
+  createRsvp,
+  deletePhoto as apiDeletePhoto,
+  deleteRsvp as apiDeleteRsvp,
+  fetchWedding,
+  isApiConfigured,
+  savePhotos,
+  saveSettings as apiSaveSettings,
+} from "./api";
 
 const THEMES = {
   gold: {
@@ -125,6 +123,7 @@ const DEFAULT_PHOTOS = [
 ].map(([url, caption], index) => ({ id: `default-${index}`, url, caption }));
 
 const ADMIN_PASSCODE = import.meta.env.VITE_ADMIN_PASSCODE || "2027";
+const adminPasscodeRef = { current: "" };
 
 function isAdminRoute() {
   return window.location.pathname.replace(/\/+$/, "") === "/admin";
@@ -596,7 +595,7 @@ function Customizer({
       <div className="border-b border-stone-200 px-6 py-5">
         <h2 className="font-semibold text-stone-900">Customize invitation</h2>
         <p className="mt-1 text-xs text-stone-500">
-          Changes are saved to Firebase and appear for every guest.
+          Changes are saved to the ASP.NET backend and appear for every guest.
         </p>
       </div>
       <div className="space-y-5 p-6">
@@ -830,7 +829,6 @@ function Customizer({
 }
 
 export default function App() {
-  const [user, setUser] = useState(null);
   const [opened, setOpened] = useState(() => isAdminRoute());
   const [showAdmin, setShowAdmin] = useState(() => isAdminRoute());
   const [isAdmin, setIsAdmin] = useState(false);
@@ -840,7 +838,7 @@ export default function App() {
   const [details, setDetails] = useState(DEFAULT_DETAILS);
   const [photos, setPhotos] = useState(DEFAULT_PHOTOS);
   const [wishes, setWishes] = useState([]);
-  const [loading, setLoading] = useState(isFirebaseConfigured);
+  const [loading, setLoading] = useState(isApiConfigured);
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [message, setMessage] = useState("");
@@ -859,72 +857,34 @@ export default function App() {
     message: "",
   });
 
-  useEffect(() => {
-    if (!isFirebaseConfigured) return;
-    return onAuthStateChanged(auth, (currentUser) => {
-      if (currentUser) {
-        setUser(currentUser);
-        return;
+  const loadWedding = async () => {
+    if (!isApiConfigured) {
+      setLoading(false);
+      setMessage("Add VITE_API_URL to .env to connect the ASP.NET backend.");
+      return;
+    }
+    try {
+      const snapshot = await fetchWedding();
+      if (snapshot?.details) {
+        setDetails({ ...DEFAULT_DETAILS, ...snapshot.details });
       }
-      signInAnonymously(auth).catch((error) => {
-        console.error("Anonymous sign-in failed:", error);
-        setMessage(
-          `Firebase connection failed${error.code ? ` (${error.code})` : ""}. Enable Anonymous Authentication in Firebase Console.`,
-        );
-        setLoading(false);
-      });
-    });
-  }, []);
+      if (snapshot?.themeKey) setThemeKey(snapshot.themeKey);
+      setWishes(snapshot?.rsvps || []);
+      setPhotos(snapshot?.photos?.length ? snapshot.photos : DEFAULT_PHOTOS);
+      setMessage("");
+    } catch (error) {
+      setMessage(`Cannot load wedding data: ${error.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    if (!isFirebaseConfigured || !db) return;
-
-    const weddingRef = ref(db, `weddings/${weddingId}`);
-    const unsubscribe = onValue(
-      weddingRef,
-      (snapshot) => {
-        const data = snapshot.val();
-        if (!data) {
-          setPhotos(DEFAULT_PHOTOS);
-          setLoading(false);
-          return;
-        }
-
-        if (data.details) {
-          setDetails({ ...DEFAULT_DETAILS, ...data.details });
-        }
-        if (data.themeKey) setThemeKey(data.themeKey);
-
-        const nextRsvps = Object.entries(data.rsvps || {}).map(([id, item]) => ({
-          id,
-          ...item,
-        }));
-        nextRsvps.sort(
-          (a, b) => timestampMs(b.createdAt) - timestampMs(a.createdAt),
-        );
-        setWishes(nextRsvps);
-
-        const nextPhotos = Object.entries(data.photos || {}).map(
-          ([id, item]) => ({
-            id,
-            ...item,
-          }),
-        );
-        nextPhotos.sort(
-          (a, b) =>
-            (a.order ?? timestampMs(a.createdAt)) -
-            (b.order ?? timestampMs(b.createdAt)),
-        );
-        setPhotos(nextPhotos.length ? nextPhotos : DEFAULT_PHOTOS);
-        setLoading(false);
-      },
-      (error) => {
-        setMessage(`Realtime Database error: ${error.message}`);
-        setLoading(false);
-      },
-    );
-
-    return () => unsubscribe();
+    void loadWedding();
+    const timer = window.setInterval(() => {
+      void loadWedding();
+    }, 15000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -968,13 +928,9 @@ export default function App() {
     }
   };
 
-  const requireFirebase = () => {
-    if (!isFirebaseConfigured) {
-      setMessage("Add your Firebase values to .env before saving data.");
-      return false;
-    }
-    if (!user) {
-      setMessage("Firebase is still connecting. Please try again.");
+  const requireApi = () => {
+    if (!isApiConfigured) {
+      setMessage("Add VITE_API_URL to .env before saving data.");
       return false;
     }
     return true;
@@ -982,6 +938,7 @@ export default function App() {
 
   const changeAdminAccess = (nextIsAdmin) => {
     setIsAdmin(nextIsAdmin);
+    adminPasscodeRef.current = nextIsAdmin ? ADMIN_PASSCODE : "";
     if (!nextIsAdmin) setShowCustomizer(false);
   };
 
@@ -991,7 +948,7 @@ export default function App() {
       setShowCustomizer(false);
       return false;
     }
-    return requireFirebase();
+    return requireApi();
   };
 
   const saveSettings = async () => {
@@ -999,15 +956,18 @@ export default function App() {
     setSaving(true);
     setMessage("");
     try {
-      await update(ref(db, `weddings/${weddingId}`), {
-        details: {
-          ...details,
-          heroImage: toDirectImageUrl(details.heroImage),
+      const snapshot = await apiSaveSettings(
+        {
+          themeKey,
+          details: {
+            ...details,
+            heroImage: toDirectImageUrl(details.heroImage),
+          },
         },
-        themeKey,
-        updatedAt: serverTimestamp(),
-        updatedBy: user.uid,
-      });
+        adminPasscodeRef.current || ADMIN_PASSCODE,
+      );
+      if (snapshot?.details) setDetails({ ...DEFAULT_DETAILS, ...snapshot.details });
+      if (snapshot?.themeKey) setThemeKey(snapshot.themeKey);
       setMessage("Invitation settings saved.");
       setShowCustomizer(false);
     } catch (error) {
@@ -1019,44 +979,32 @@ export default function App() {
 
   const saveGalleryPhotos = async (nextPhotos) => {
     if (!requireAdmin()) throw new Error("Admin access is required.");
-
-    const payload = {};
-    nextPhotos.forEach((photo, index) => {
-      const id = photo.id?.startsWith("default-") || photo.id?.startsWith("draft-")
-        ? push(ref(db, `weddings/${weddingId}/photos`)).key
-        : photo.id;
-      payload[id] = {
-        url: photo.url,
+    const snapshot = await savePhotos(
+      nextPhotos.map((photo) => ({
+        id: photo.id,
+        url: toDirectImageUrl(photo.url),
         caption: photo.caption || "Wedding memory",
-        order: index,
-        createdAt: timestampMs(photo.createdAt) || Date.now(),
-        createdBy: user.uid,
-      };
-    });
-
-    await set(ref(db, `weddings/${weddingId}/photos`), payload);
-    setMessage("Gallery photo URLs saved to Realtime Database.");
+      })),
+      adminPasscodeRef.current || ADMIN_PASSCODE,
+    );
+    setPhotos(snapshot?.photos?.length ? snapshot.photos : DEFAULT_PHOTOS);
+    setMessage("Gallery photo URLs saved.");
   };
 
   const deletePhoto = async (photo) => {
     if (!requireAdmin() || photo.id.startsWith("default-")) return;
-    await remove(ref(db, `weddings/${weddingId}/photos/${photo.id}`));
+    await apiDeletePhoto(photo.id, adminPasscodeRef.current || ADMIN_PASSCODE);
+    await loadWedding();
   };
 
   const submitRsvp = async (event) => {
     event.preventDefault();
     if (!form.name.trim() || saving) return;
-    if (!isFirebaseConfigured) {
-      setMessage("Add your Firebase values to .env before saving data.");
-      return;
-    }
+    if (!requireApi()) return;
     setSaving(true);
     setMessage("");
     try {
-      const activeUser = user || (await signInAnonymously(auth)).user;
-      if (!user) setUser(activeUser);
-
-      await push(ref(db, `weddings/${weddingId}/rsvps`), {
+      await createRsvp({
         name: form.name.trim(),
         attending: form.attending,
         guests:
@@ -1065,9 +1013,7 @@ export default function App() {
             : 0,
         phone: form.phone.trim(),
         message: form.message.trim(),
-        createdAt: serverTimestamp(),
       });
-
       setForm({
         name: "",
         phone: "",
@@ -1077,14 +1023,9 @@ export default function App() {
       });
       setSubmitted(true);
       window.setTimeout(() => setSubmitted(false), 4500);
+      await loadWedding();
     } catch (error) {
-      const code = error.code || "";
-      const raw = error.message || "Unknown error";
-      setMessage(
-        code.includes("permission-denied")
-          ? "RSVP blocked by Realtime Database rules. Publish database.rules.json (auth required for writes) and enable Anonymous Authentication."
-          : `RSVP failed${code ? ` (${code})` : ""}: ${raw}`,
-      );
+      setMessage(`RSVP failed: ${error.message}`);
     } finally {
       setSaving(false);
     }
@@ -1093,7 +1034,8 @@ export default function App() {
   const deleteRsvp = async (id) => {
     if (!requireAdmin()) return;
     try {
-      await remove(ref(db, `weddings/${weddingId}/rsvps/${id}`));
+      await apiDeleteRsvp(id, adminPasscodeRef.current || ADMIN_PASSCODE);
+      await loadWedding();
     } catch (error) {
       setMessage(`Delete failed: ${error.message}`);
     }
@@ -1233,10 +1175,10 @@ export default function App() {
             />
           );
         })}
-      {!isFirebaseConfigured && (
+      {!isApiConfigured && (
         <div className="bg-amber-100 px-4 py-2 text-center text-xs font-medium text-amber-900">
           Demo mode: copy <code>.env.example</code> to <code>.env</code> and add
-          Firebase configuration to enable saving.
+          API URL (VITE_API_URL) to enable saving.
         </div>
       )}
       {isAdmin && (

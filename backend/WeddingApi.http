@@ -1,0 +1,6 @@
+@WeddingApi_HostAddress = http://localhost:5026
+
+GET {{WeddingApi_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

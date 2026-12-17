@@ -8,11 +8,10 @@
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "firebase:login": "firebase login",
-    "firebase:deploy-rules": "node scripts/deploy-firebase-rules.mjs"
+    "api": "dotnet run --project backend/WeddingApi.csproj --launch-profile http",
+    "api:build": "dotnet build backend/WeddingApi.csproj"
   },
   "dependencies": {
-    "firebase": "^13.4.0",
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

@@ -1,57 +1,49 @@
-# Firebase Wedding Invitation
+# Wedding Invitation (React + ASP.NET Core 10)
 
-React wedding invitation with Firebase Anonymous Auth and **Realtime Database**
-for RSVPs, invitation settings, and gallery image URLs (no Firebase Storage).
+Guest invitation frontend with an ASP.NET Core 10 Web API backend (SQLite).
+Photos are HTTPS / Google Drive share URLs only — no file storage.
 
-## Set up Firebase
-
-1. Create a Firebase project at <https://console.firebase.google.com/>.
-2. Add a Web app to the project.
-3. In **Authentication > Sign-in method**, enable **Anonymous**.
-4. Create a **Realtime Database** (pick a region, e.g. `asia-southeast1`).
-5. Copy `.env.example` to `.env` and set:
-   - Web app config values
-   - `VITE_FIREBASE_DATABASE_URL` (example:
-     `https://ye-theingi-wedding-default-rtdb.asia-southeast1.firebasedatabase.app`)
-6. In **Authentication > Settings > Authorized domains**, add your Vercel
-   domain (e.g. `yeandtheingiweddininvitation.vercel.app`).
-7. Deploy database rules:
-
-   ```sh
-   npm run firebase:login
-   npm run firebase:deploy-rules
-   ```
-
-   Or paste `database.rules.json` into the Realtime Database **Rules** tab and
-   publish.
-
-## Run locally
+## Backend (`backend/`)
 
 ```sh
+npm run api
+```
+
+API listens on `http://localhost:5026`.
+
+### Endpoints
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| GET | `/api/weddings/{id}` | public |
+| POST | `/api/weddings/{id}/rsvps` | public |
+| PUT | `/api/weddings/{id}/settings` | `X-Admin-Passcode` |
+| PUT | `/api/weddings/{id}/photos` | `X-Admin-Passcode` |
+| DELETE | `/api/weddings/{id}/photos/{photoId}` | `X-Admin-Passcode` |
+| DELETE | `/api/weddings/{id}/rsvps/{rsvpId}` | `X-Admin-Passcode` |
+
+Admin passcode is set in `backend/appsettings.json` → `Admin:Passcode`.
+
+## Frontend
+
+```sh
+cp .env.example .env
 npm install
 npm run dev
 ```
 
-## User and admin links
+`.env` needs:
 
-- Guest invitation: `https://your-domain.com/`
-- Admin dashboard: `https://your-domain.com/admin`
-
-Photos are **HTTPS image URLs only** (no file uploads). Prefer direct image
-hosts such as `https://lh3.googleusercontent.com/...`.
-
-## Data shape
-
-```text
-weddings/{VITE_WEDDING_ID}/
-  details/...
-  themeKey
-  rsvps/{rsvpId}/ { name, attending, guests, phone, message, createdAt }
-  photos/{photoId}/ { url, caption, order, createdAt, createdBy }
+```env
+VITE_API_URL=http://localhost:5026
+VITE_WEDDING_ID=ye-theingi-wedding
+VITE_ADMIN_PASSCODE=@123@123#Ye
 ```
 
-## Security note
+- Guest: `/`
+- Admin: `/admin`
 
-The app uses Anonymous Authentication. The admin passcode only protects the
-admin UI in the browser. For stronger admin security, use a trusted backend or
-Firebase custom claims.
+## Google Drive photos
+
+Paste Drive file share links (`/file/d/FILE_ID/view`). Files must be
+**Anyone with the link**. The UI converts them for `<img>` display.
