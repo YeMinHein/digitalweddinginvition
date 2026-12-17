@@ -7,30 +7,48 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependencies / build
 node_modules
 dist
 dist-ssr
 *.local
+
+# Env secrets (keep example)
 .env
 .env.*
 !.env.example
 
-# Editor directories and files
+# Editor / OS
 .vscode/*
 !.vscode/extensions.json
 .idea
+.vs/
 .DS_Store
+Thumbs.db
 *.suo
+*.user
+*.userosscache
+*.sln.docstates
 *.ntvs*
 *.njsproj
-*.sln
 *.sw?
 
+# Vercel
 .vercel
 
-# ASP.NET
+# ASP.NET / .NET
 backend/bin/
 backend/obj/
-backend/*.db
-backend/*.db-shm
-backend/*.db-wal
+**/bin/
+**/obj/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+appsettings.*.local.json
+
+# Agent / temp
+agent-tools/
+_firebase_login.txt
+_*.mjs
