@@ -8,12 +8,33 @@ using WeddingApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddOpenApi();
-builder.Services.AddDbContext<WeddingDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("Default") ?? "Data Source=wedding.db"));
+var port = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrWhiteSpace(port))
+{
+    builder.WebHost.UseUrls($"http://+:{port}");
+}
 
-var allowedOrigins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>()
-    ?? ["http://localhost:5173", "http://127.0.0.1:5173"];
+builder.Services.AddOpenApi();
+
+var connectionString =
+    builder.Configuration.GetConnectionString("Default")
+    ?? Environment.GetEnvironmentVariable("DATABASE_URL")
+    ?? "Data Source=wedding.db";
+connectionString = NormalizeConnectionString(connectionString);
+
+builder.Services.AddDbContext<WeddingDbContext>(options =>
+{
+    if (IsPostgres(connectionString))
+    {
+        options.UseNpgsql(connectionString);
+    }
+    else
+    {
+        options.UseSqlite(connectionString);
+    }
+});
+
+var allowedOrigins = ResolveCorsOrigins(builder.Configuration);
 
 builder.Services.AddCors(options =>
 {
@@ -37,6 +58,47 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<WeddingDbContext>();
     await db.Database.EnsureCreatedAsync();
     await SeedAsync(db, app.Configuration);
+}
+
+static string[] ResolveCorsOrigins(IConfiguration config)
+{
+    var fromEnv = Environment.GetEnvironmentVariable("CORS_ORIGINS");
+    if (!string.IsNullOrWhiteSpace(fromEnv))
+    {
+        return fromEnv
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(x => x.Length > 0)
+            .ToArray();
+    }
+
+    return config.GetSection("Cors:Origins").Get<string[]>()
+        ?? ["http://localhost:5173", "http://127.0.0.1:5173", "https://yeandtheingiweddininvitation.vercel.app"];
+}
+
+static bool IsPostgres(string connectionString)
+{
+    var value = connectionString.Trim();
+    return value.Contains("Host=", StringComparison.OrdinalIgnoreCase)
+        || value.Contains("Server=", StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase);
+}
+
+static string NormalizeConnectionString(string connectionString)
+{
+    var value = connectionString.Trim();
+    if (!value.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
+        && !value.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+    {
+        return value;
+    }
+
+    var uri = new Uri(value);
+    var userInfo = uri.UserInfo.Split(':', 2);
+    var username = Uri.UnescapeDataString(userInfo[0]);
+    var password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : "";
+    var database = uri.AbsolutePath.Trim('/');
+    return $"Host={uri.Host};Port={(uri.Port > 0 ? uri.Port : 5432)};Database={database};Username={username};Password={password};SSL Mode=Require;Trust Server Certificate=true";
 }
 
 static bool IsAdmin(HttpRequest request, IConfiguration config)
